@@ -10,7 +10,9 @@ straight from the Mach kernel.
 
 Click it for a full breakdown and the top apps using your machine.
 
-<!-- Screenshot: docs/screenshot.png -->
+<p align="center">
+  <img src="docs/screenshot.png" alt="Gauge dropdown showing CPU, RAM breakdown, memory pressure, and top processes" width="380">
+</p>
 
 ## Features
 
