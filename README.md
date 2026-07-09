@@ -14,7 +14,7 @@ Click it for a full breakdown and the top apps using your machine.
 
 ## Features
 
-- Live **CPU %** and **RAM %** in the menu bar, refreshed every 2 seconds
+- Live **CPU %**, **GPU %**, and **RAM %** in the menu bar, refreshed every 2 seconds
 - **Memory breakdown** that actually accounts for every byte — App / Wired /
   Compressed (which sum to "used"), plus Cached and Swap
 - **Top apps by CPU and by Memory**, aggregated per app (a multi-process app
@@ -42,6 +42,9 @@ it, then use the **Launch at Login** menu item so it starts with your Mac.
   reports the busy fraction *between* refreshes, as a share of the whole
   machine (100% = every core saturated). The per-app list is normalized to the
   same scale, so it reads consistently with the headline number.
+- **GPU** — reads `"Device Utilization %"` from IOKit's `IOAccelerator`
+  `PerformanceStatistics`, no elevated privileges required. Note: that key is
+  undocumented, so a future macOS could change or remove it.
 - **RAM** — reads `host_statistics64(HOST_VM_INFO64)` and reports
   `App + Wired + Compressed` as "used," matching **Activity Monitor's "Memory
   Used"** figure.
