@@ -423,8 +423,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cpuMenuItem.title = String(format: "CPU: %.0f%%", cpu)
         gpuMenuItem.title = String(format: "GPU: %.0f%%", gpu)
         cpuDetailItem.attributedTitle = secondaryText(String(
-            format: "%d cores · load 1m %.2f · 5m %.2f · 15m %.2f · Thermal: %@",
-            monitor.coreCount, load.0, load.1, load.2, thermal.label))
+            format: "%d cores · load %.1f · Thermal: %@",
+            monitor.coreCount, load.0, thermal.label))
         ramMenuItem.title = String(format: "RAM: %.1f / %.0f GB  (%.0f%%)",
                                    gb(mem.used), gb(mem.total), mem.usedPercent)
         ramBreakdownItem.attributedTitle = secondaryText(String(
@@ -479,7 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         appendSymbol("cpu", fallback: "C ")
         out.append(NSAttributedString(string: String(format: "%.0f%%   ", cpu), attributes: cpuAttrs))
-        appendSymbol("gpu", fallback: "G ")
+        appendSymbol("cube", fallback: "G ")
         out.append(NSAttributedString(string: String(format: "%.0f%%   ", gpu), attributes: attrs))
         appendSymbol("memorychip", fallback: "M ")
         out.append(NSAttributedString(string: String(format: "%.0f%%", memPercent), attributes: ramAttrs))
