@@ -180,11 +180,11 @@ enum ProcessLister {
             guard parts.count == 3,
                   let cpu = Double(parts[0]),
                   let mem = Double(parts[1]) else { continue }
-            let name = URL(fileURLWithPath: String(parts[2])).lastPathComponent
             // `ps` reports %cpu per-core (100% = one full core). Normalize by the
             // core count so the list matches the menu bar's whole-machine scale.
             let cpuOfMachine = cpu / Double(max(1, ProcessInfo.processInfo.processorCount))
-            rows.append(ProcessInfoRow(name: appName(for: name), cpu: cpuOfMachine, mem: mem))
+            rows.append(ProcessInfoRow(name: appName(for: String(parts[2])),
+                                       cpu: cpuOfMachine, mem: mem))
         }
         return rows
     }
@@ -203,20 +203,25 @@ enum ProcessLister {
         return totals.map { ProcessInfoRow(name: $0.key, cpu: $0.value.cpu, mem: $0.value.mem) }
     }
 
-    /// Normalizes a process name to its owning app by trimming the Electron/
-    /// Chromium helper suffixes, e.g. "Claude Helper (Renderer)" -> "Claude".
-    private static func appName(for raw: String) -> String {
-        // Distinguish the Claude Code CLI (lowercase `claude`, run in a terminal)
-        // from the Claude desktop app (`Claude`).
-        if raw == "claude" { return "Claude Code" }
-        var name = raw
-        for suffix in [" (Renderer)", " (GPU)", " (Plugin)", " (Cache)"] where name.hasSuffix(suffix) {
-            name = String(name.dropLast(suffix.count))
+    /// Resolves a process to the app it belongs to. Prefers the outermost `.app`
+    /// bundle in the executable path, so every helper or child process of an app
+    /// (browsers, Electron apps, anything multi-process) groups under that one
+    /// app. Falls back to the executable's own name for CLI tools and daemons
+    /// that don't live in a bundle.
+    private static func appName(for path: String) -> String {
+        if let bundle = outermostAppBundle(in: path) { return bundle }
+        let leaf = URL(fileURLWithPath: path).lastPathComponent
+        // The Claude Code CLI runs as a bare `claude` binary, not in a bundle.
+        return leaf == "claude" ? "Claude Code" : leaf
+    }
+
+    /// Name of the outermost `.app` bundle in a path, e.g.
+    /// "/Applications/Dia.app/.../Browser Helper" -> "Dia".
+    private static func outermostAppBundle(in path: String) -> String? {
+        for component in path.split(separator: "/") where component.hasSuffix(".app") {
+            return String(component.dropLast(".app".count))
         }
-        if name.hasSuffix(" Helper") {
-            name = String(name.dropLast(" Helper".count))
-        }
-        return name
+        return nil
     }
 }
 
