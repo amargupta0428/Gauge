@@ -4,11 +4,12 @@ A tiny, native macOS **menu bar monitor** for CPU and RAM. No dependencies, no
 background daemons, no Electron — just ~200 lines of Swift/AppKit reading
 straight from the Mach kernel.
 
-```
- cpu 12%   memory 61%
-```
+<p align="center">
+  <img src="docs/menubar.png" alt="Gauge in the menu bar showing CPU and RAM percentages" width="300">
+</p>
 
-Click it for a full breakdown and the top apps using your machine.
+Always visible in your menu bar. Click it for a full breakdown and the top apps
+using your machine:
 
 <p align="center">
   <img src="docs/screenshot.png" alt="Gauge dropdown showing CPU, RAM breakdown, memory pressure, and top processes" width="380">
