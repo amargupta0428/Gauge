@@ -3,8 +3,8 @@ import ServiceManagement
 
 // MARK: - System metrics
 
-/// The kernel's own memory-pressure verdict — a truer "are we in trouble"
-/// signal than percent-used, since it reflects actual compression/swapping.
+/// The kernel's own memory-pressure verdict. It reflects real compression and
+/// swapping, so it's a better "are we in trouble" signal than percent-used.
 enum MemoryPressure: Int {
     case normal = 1, warning = 2, critical = 4
 
@@ -26,8 +26,8 @@ enum MemoryPressure: Int {
     }
 }
 
-/// Reads live CPU and memory usage straight from the Mach kernel — no shelling
-/// out to `top`, no polling `ps`. Cheap enough to run every couple seconds.
+/// Reads live CPU and memory usage straight from the Mach kernel, without
+/// shelling out to `top` or polling `ps`. Cheap enough to run every 2 seconds.
 final class SystemMonitor {
 
     /// Previous cumulative CPU ticks, so we can measure usage *between* samples.
@@ -75,14 +75,14 @@ final class SystemMonitor {
     }
 
     /// Full memory picture. `used` mirrors Activity Monitor's "Memory Used"
-    /// (app + wired + compressed), and those three sum back to it exactly so the
-    /// breakdown genuinely accounts for every byte — unlike a per-process list.
+    /// (app + wired + compressed), and those three sum back to it exactly, so the
+    /// breakdown accounts for every byte in a way a per-process list can't.
     struct MemoryStats {
         let total: UInt64
         let app: UInt64        // active pages (Activity Monitor "App Memory")
         let wired: UInt64      // kernel / drivers, non-pageable
         let compressed: UInt64 // squeezed pages
-        let cached: UInt64     // file-backed cache — reclaimable, ~available
+        let cached: UInt64     // file-backed cache, reclaimable and ~available
         let swap: UInt64       // on-disk swap in use
         let pressure: MemoryPressure
         var used: UInt64 { app + wired + compressed }
@@ -152,7 +152,7 @@ enum ProcessLister {
     static func snapshot() -> [ProcessInfoRow] {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/ps")
-        // %cpu, %mem, command — no headers.
+        // Columns: %cpu, %mem, command, with no header row.
         task.arguments = ["-axo", "%cpu=,%mem=,comm="]
         let pipe = Pipe()
         task.standardOutput = pipe

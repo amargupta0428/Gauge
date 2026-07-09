@@ -1,8 +1,8 @@
 #!/usr/bin/env swift
 //
-// Generates AppIcon.icns from code — no design tools. Draws a rounded tile with
-// a blue gradient and a white "gauge" SF Symbol, at every size macOS wants,
-// then hands the .iconset to `iconutil`.
+// Generates AppIcon.icns from code, no design tools needed. It draws a rounded
+// tile with a blue gradient and a white "gauge" SF Symbol at every size macOS
+// wants, then hands the .iconset to `iconutil`.
 //
 // Usage:  swift make-icon.swift   (produces ./AppIcon.icns)
 //
