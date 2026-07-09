@@ -265,26 +265,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(ramMenuItem)
         menu.addItem(ramBreakdownItem)
         menu.addItem(pressureItem)
-
-        // Hover any detail row to reveal what its terms mean.
-        cpuDetailItem.submenu = definitionSubmenu([
-            ("Cores", "Logical CPU cores available to run work."),
-            ("Load", "Avg threads wanting to run over 1/5/15 min. Above the core count = tasks queuing."),
-            ("Thermal", "How hot the Mac is. Serious/Critical means macOS is throttling the CPU."),
-        ])
-        cpuDetailItem.isEnabled = true
-        ramBreakdownItem.submenu = definitionSubmenu([
-            ("App", "RAM apps are actively using for their working data."),
-            ("Wired", "Locked memory the kernel and drivers can't page out."),
-            ("Compressed", "Inactive data macOS zipped in place to save room."),
-        ])
-        ramBreakdownItem.isEnabled = true
-        pressureItem.submenu = definitionSubmenu([
-            ("Pressure", "The kernel's verdict on memory strain. Elevated/Critical = struggling."),
-            ("Cached", "Disk files kept in RAM for speed. Reclaimable, so effectively available."),
-            ("Swap", "Data pushed out to disk when RAM ran out. Slow — high swap means pressure."),
-        ])
-        pressureItem.isEnabled = true
         menu.addItem(.separator())
 
         menu.addItem(sectionHeader("Top by CPU"))
@@ -327,25 +307,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
         return item
-    }
-
-    /// A hover-to-reveal submenu of plain-English definitions. Hovering the row
-    /// opens it; each entry reads "Term — meaning".
-    private func definitionSubmenu(_ entries: [(term: String, meaning: String)]) -> NSMenu {
-        let submenu = NSMenu()
-        for entry in entries {
-            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            let text = NSMutableAttributedString(
-                string: entry.term, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)])
-            text.append(NSAttributedString(
-                string: "  —  \(entry.meaning)",
-                attributes: [.font: NSFont.systemFont(ofSize: 11),
-                             .foregroundColor: NSColor.secondaryLabelColor]))
-            item.attributedTitle = text
-            item.isEnabled = false
-            submenu.addItem(item)
-        }
-        return submenu
     }
 
     private func secondaryText(_ title: String) -> NSAttributedString {
