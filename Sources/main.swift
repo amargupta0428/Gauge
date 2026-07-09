@@ -423,8 +423,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cpuMenuItem.title = String(format: "CPU: %.0f%%", cpu)
         gpuMenuItem.title = String(format: "GPU: %.0f%%", gpu)
         cpuDetailItem.attributedTitle = secondaryText(String(
-            format: "%d cores · load %.1f · Thermal: %@",
-            monitor.coreCount, load.0, thermal.label))
+            format: "%d cores · load %.2f · %.2f · %.2f · Thermal: %@",
+            monitor.coreCount, load.0, load.1, load.2, thermal.label))
         ramMenuItem.title = String(format: "RAM: %.1f / %.0f GB  (%.0f%%)",
                                    gb(mem.used), gb(mem.total), mem.usedPercent)
         ramBreakdownItem.attributedTitle = secondaryText(String(
