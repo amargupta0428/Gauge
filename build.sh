@@ -6,8 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP_NAME="PulseBar"
-BUNDLE_ID="com.amargupta.pulsebar"
+APP_NAME="Gauge"
+BUNDLE_ID="com.amargupta.gauge"
 BUILD_DIR="build"
 APP="$BUILD_DIR/$APP_NAME.app"
 MACOS_DIR="$APP/Contents/MacOS"
@@ -32,6 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>1.0</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleExecutable</key><string>${APP_NAME}</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
@@ -39,6 +40,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+if [ -f AppIcon.icns ]; then
+    echo "==> Bundling app icon"
+    mkdir -p "$APP/Contents/Resources"
+    cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+fi
 
 echo "==> Ad-hoc code signing"
 codesign --force --sign - "$APP"

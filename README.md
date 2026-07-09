@@ -1,21 +1,24 @@
-# PulseBar
+# Gauge
 
 A tiny, native macOS **menu bar monitor** for CPU and RAM. No dependencies, no
-background daemons, no Electron — just ~150 lines of Swift/AppKit reading
+background daemons, no Electron — just ~200 lines of Swift/AppKit reading
 straight from the Mach kernel.
 
 ```
  cpu 12%   memory 61%
 ```
 
-Click it for exact figures and a launch-at-login toggle.
+Click it for a full breakdown and the top apps using your machine.
 
-<!-- Add a screenshot here: docs/screenshot.png -->
+<!-- Screenshot: docs/screenshot.png -->
 
 ## Features
 
 - Live **CPU %** and **RAM %** in the menu bar, refreshed every 2 seconds
-- Dropdown with exact CPU load and RAM used / total (GB)
+- **Memory breakdown** that actually accounts for every byte — App / Wired /
+  Compressed (which sum to "used"), plus Cached and Swap
+- **Top apps by CPU and by Memory**, aggregated per app (a multi-process app
+  like a browser or several CLI sessions shows as one combined row)
 - **Launch at Login** toggle (uses `SMAppService`, macOS 13+)
 - No Dock icon, negligible resource use
 - Single self-contained `.app` — nothing to install system-wide
@@ -27,31 +30,38 @@ Requires the Swift toolchain from Xcode or the Command Line Tools
 
 ```sh
 ./build.sh
-open build/PulseBar.app
+open build/Gauge.app
 ```
 
-That produces `build/PulseBar.app`. Drag it to `/Applications` if you want to
-keep it, then use the **Launch at Login** menu item so it starts with your Mac.
+That produces `build/Gauge.app`. Drag it to `/Applications` if you want to keep
+it, then use the **Launch at Login** menu item so it starts with your Mac.
 
 ## How it works
 
 - **CPU** — samples `host_statistics(HOST_CPU_LOAD_INFO)` tick counters and
-  reports the busy fraction *between* refreshes, so it reflects current load
-  rather than uptime averages.
+  reports the busy fraction *between* refreshes, as a share of the whole
+  machine (100% = every core saturated). The per-app list is normalized to the
+  same scale, so it reads consistently with the headline number.
 - **RAM** — reads `host_statistics64(HOST_VM_INFO64)` and reports
-  `active + wired + compressed` pages as "used." This matches **Activity
-  Monitor's "Memory Used"** figure.
+  `App + Wired + Compressed` as "used," matching **Activity Monitor's "Memory
+  Used"** figure.
 
-  > macOS memory accounting has several valid interpretations. Tools like
-  > `memory_pressure` report a more optimistic "free" number because they treat
-  > reclaimable file-backed cache as available — so those figures won't be the
-  > exact complement of PulseBar's. PulseBar deliberately follows the Activity
-  > Monitor definition most people recognize.
+### A note on "used" memory
+
+macOS memory accounting has several valid interpretations, so Gauge shows the
+breakdown rather than a single mystery number:
+
+- **App / Wired / Compressed** sum to "used." Wired is kernel/driver memory no
+  app owns; Compressed is pages macOS squeezed to save room.
+- **Cached** is file data kept in RAM for speed. It's reclaimable on demand, so
+  it's effectively *available* even though it isn't "free." This is why "used"
+  is not `total − free`, and why a per-process list can never sum to "used" —
+  much of it is kernel and cache, not any single app.
 
 ## Uninstall
 
-Quit from the menu (or the app), turn off Launch at Login first if you enabled
-it, then delete `PulseBar.app`.
+Quit from the menu, turn off Launch at Login first if you enabled it, then
+delete `Gauge.app`.
 
 ## License
 

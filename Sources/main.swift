@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(launchItem)
         menu.addItem(.separator())
 
-        menu.addItem(NSMenuItem(title: "Quit PulseBar",
+        menu.addItem(NSMenuItem(title: "Quit Gauge",
                                 action: #selector(NSApplication.terminate(_:)),
                                 keyEquivalent: "q"))
         statusItem.menu = menu
