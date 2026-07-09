@@ -14,7 +14,7 @@ Click it for a full breakdown and the top apps using your machine.
 
 ## Features
 
-- Live **CPU %**, **GPU %**, and **RAM %** in the menu bar, refreshed every 2 seconds
+- Live **CPU %** and **RAM %** in the menu bar, refreshed every 2 seconds
 - **Memory breakdown** that actually accounts for every byte — App / Wired /
   Compressed (which sum to "used"), plus Cached and Swap
 - **Top apps by CPU and by Memory**, aggregated per app (a multi-process app
@@ -42,9 +42,6 @@ it, then use the **Launch at Login** menu item so it starts with your Mac.
   reports the busy fraction *between* refreshes, as a share of the whole
   machine (100% = every core saturated). The per-app list is normalized to the
   same scale, so it reads consistently with the headline number.
-- **GPU** — reads `"Device Utilization %"` from IOKit's `IOAccelerator`
-  `PerformanceStatistics`, no elevated privileges required. Note: that key is
-  undocumented, so a future macOS could change or remove it.
 - **RAM** — reads `host_statistics64(HOST_VM_INFO64)` and reports
   `App + Wired + Compressed` as "used," matching **Activity Monitor's "Memory
   Used"** figure.
@@ -60,6 +57,21 @@ breakdown rather than a single mystery number:
   it's effectively *available* even though it isn't "free." This is why "used"
   is not `total − free`, and why a per-process list can never sum to "used" —
   much of it is kernel and cache, not any single app.
+
+## Glossary
+
+What each term in the dropdown means:
+
+| Term | Meaning |
+|------|---------|
+| **Load** | How many threads want the CPU (running + waiting), averaged over the last 1 / 5 / 15 minutes. Compare to the core count — above it means tasks are queuing. |
+| **Thermal** | How hot the Mac is. `Serious`/`Critical` means macOS is throttling the CPU. |
+| **App** | RAM apps are actively using for their working data. |
+| **Wired** | Locked memory the kernel and drivers can't page out. |
+| **Compressed** | Inactive data macOS zipped in place to save room. |
+| **Cached** | Disk files kept in RAM for speed. Reclaimable, so effectively available. |
+| **Swap** | Data pushed out to disk when RAM ran out. Slow — high swap means real pressure. |
+| **Memory pressure** | The kernel's own verdict on memory strain. `Elevated`/`Critical` = the system is struggling. |
 
 ## Uninstall
 

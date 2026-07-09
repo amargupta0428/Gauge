@@ -1,5 +1,4 @@
 import Cocoa
-import IOKit
 import ServiceManagement
 
 // MARK: - System metrics
@@ -137,33 +136,6 @@ final class SystemMonitor {
         getloadavg(&loads, 3)
         return (loads[0], loads[1], loads[2])
     }
-
-    /// GPU utilization (0...100) read from IOKit's IOAccelerator
-    /// PerformanceStatistics. No elevated privileges required. Note: the
-    /// "Device Utilization %" key is undocumented and could change in future
-    /// macOS releases.
-    func gpuUsage() -> Double {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS
-        else { return 0 }
-        defer { IOObjectRelease(iterator) }
-
-        var maxUtil = 0.0
-        var service = IOIteratorNext(iterator)
-        while service != 0 {
-            var properties: Unmanaged<CFMutableDictionary>?
-            if IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-               let dict = properties?.takeRetainedValue() as? [String: Any],
-               let stats = dict["PerformanceStatistics"] as? [String: Any],
-               let util = stats["Device Utilization %"] as? NSNumber {
-                maxUtil = max(maxUtil, util.doubleValue)
-            }
-            IOObjectRelease(service)
-            service = IOIteratorNext(iterator)
-        }
-        return min(100, max(0, maxUtil))
-    }
 }
 
 // MARK: - Per-process breakdown
@@ -258,7 +230,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var cpuMenuItem: NSMenuItem!
     private var cpuDetailItem: NSMenuItem!
-    private var gpuMenuItem: NSMenuItem!
     private var ramMenuItem: NSMenuItem!
     private var ramBreakdownItem: NSMenuItem!
     private var pressureItem: NSMenuItem!
@@ -286,13 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         cpuMenuItem = disabledItem("CPU: …")
         cpuDetailItem = disabledItem("")
-        gpuMenuItem = disabledItem("GPU: …")
         ramMenuItem = disabledItem("RAM: …")
         ramBreakdownItem = disabledItem("")
         pressureItem = disabledItem("")
         menu.addItem(cpuMenuItem)
         menu.addItem(cpuDetailItem)
-        menu.addItem(gpuMenuItem)
         menu.addItem(ramMenuItem)
         menu.addItem(ramBreakdownItem)
         menu.addItem(pressureItem)
@@ -407,21 +376,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func update() {
         let cpu = monitor.cpuUsage()
-        let gpu = monitor.gpuUsage()
         let mem = monitor.memoryUsage()
         let load = monitor.loadAverage()
         let thermal = thermalInfo()
 
-        statusItem.button?.attributedTitle = makeTitle(cpu: cpu, gpu: gpu, memPercent: mem.usedPercent,
+        statusItem.button?.attributedTitle = makeTitle(cpu: cpu, memPercent: mem.usedPercent,
                                                        cpuTint: thermal.tint,
                                                        ramTint: mem.pressure.tint)
-        statusItem.button?.toolTip = String(format: "CPU %.0f%% (thermal %@)  ·  GPU %.0f%%  ·  RAM %.0f%% (pressure %@)",
-                                            cpu, thermal.label, gpu, mem.usedPercent, mem.pressure.label)
+        statusItem.button?.toolTip = String(format: "CPU %.0f%% (thermal %@)  ·  RAM %.0f%% (pressure %@)",
+                                            cpu, thermal.label, mem.usedPercent, mem.pressure.label)
 
         func gb(_ bytes: UInt64) -> Double { Double(bytes) / 1_073_741_824 }
 
         cpuMenuItem.title = String(format: "CPU: %.0f%%", cpu)
-        gpuMenuItem.title = String(format: "GPU: %.0f%%", gpu)
         cpuDetailItem.attributedTitle = secondaryText(String(
             format: "%d cores · load %.2f · %.2f · %.2f · Thermal: %@",
             monitor.coreCount, load.0, load.1, load.2, thermal.label))
@@ -451,7 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Builds a compact "⚙ 12%  ▤ 61%" style title using SF Symbols, falling
     /// back to plain letters if the symbols aren't available.
-    private func makeTitle(cpu: Double, gpu: Double, memPercent: Double,
+    private func makeTitle(cpu: Double, memPercent: Double,
                            cpuTint: NSColor?, ramTint: NSColor?) -> NSAttributedString {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [.font: font]
@@ -479,8 +446,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         appendSymbol("cpu", fallback: "C ")
         out.append(NSAttributedString(string: String(format: "%.0f%%   ", cpu), attributes: cpuAttrs))
-        appendSymbol("cube", fallback: "G ")
-        out.append(NSAttributedString(string: String(format: "%.0f%%   ", gpu), attributes: attrs))
         appendSymbol("memorychip", fallback: "M ")
         out.append(NSAttributedString(string: String(format: "%.0f%%", memPercent), attributes: ramAttrs))
         return out
