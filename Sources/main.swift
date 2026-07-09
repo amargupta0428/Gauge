@@ -10,7 +10,7 @@ final class SystemMonitor {
     /// Previous cumulative CPU ticks, so we can measure usage *between* samples.
     private var previousCPUTicks: (used: UInt64, total: UInt64)?
     private let pageSize: UInt64
-    private let totalMemory: UInt64
+    let totalMemory: UInt64
 
     init() {
         var size = vm_size_t()
@@ -73,9 +73,58 @@ final class SystemMonitor {
     }
 }
 
+// MARK: - Per-process breakdown
+
+struct ProcessInfoRow {
+    let name: String
+    let cpu: Double   // percent (can exceed 100 across cores)
+    let mem: Double   // percent of physical RAM
+}
+
+/// Fetches the running process list via `ps`. Called only when the menu opens,
+/// so it never runs on the 2-second refresh loop.
+enum ProcessLister {
+    static func snapshot() -> [ProcessInfoRow] {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/ps")
+        // pid, %cpu, %mem, command — no headers.
+        task.arguments = ["-axo", "%cpu=,%mem=,comm="]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = Pipe()
+
+        do {
+            try task.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            guard let text = String(data: data, encoding: .utf8) else { return [] }
+            return parse(text)
+        } catch {
+            return []
+        }
+    }
+
+    private static func parse(_ text: String) -> [ProcessInfoRow] {
+        var rows: [ProcessInfoRow] = []
+        for line in text.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // First two whitespace-delimited fields are %cpu and %mem; the rest
+            // (which may contain spaces / a full path) is the command.
+            let parts = trimmed.split(separator: " ", maxSplits: 2,
+                                      omittingEmptySubsequences: true)
+            guard parts.count == 3,
+                  let cpu = Double(parts[0]),
+                  let mem = Double(parts[1]) else { continue }
+            let name = URL(fileURLWithPath: String(parts[2])).lastPathComponent
+            rows.append(ProcessInfoRow(name: name, cpu: cpu, mem: mem))
+        }
+        return rows
+    }
+}
+
 // MARK: - Menu bar app
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let monitor = SystemMonitor()
@@ -84,6 +133,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cpuMenuItem: NSMenuItem!
     private var ramMenuItem: NSMenuItem!
     private var launchItem: NSMenuItem!
+    private var cpuRows: [NSMenuItem] = []
+    private var memRows: [NSMenuItem] = []
+
+    private let topCount = 5
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem.button?.title = "…"
@@ -99,14 +152,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() {
         let menu = NSMenu()
+        menu.delegate = self
 
-        cpuMenuItem = NSMenuItem(title: "CPU: …", action: nil, keyEquivalent: "")
-        ramMenuItem = NSMenuItem(title: "RAM: …", action: nil, keyEquivalent: "")
-        cpuMenuItem.isEnabled = false
-        ramMenuItem.isEnabled = false
+        cpuMenuItem = disabledItem("CPU: …")
+        ramMenuItem = disabledItem("RAM: …")
         menu.addItem(cpuMenuItem)
         menu.addItem(ramMenuItem)
         menu.addItem(.separator())
+
+        menu.addItem(sectionHeader("Top by CPU"))
+        for _ in 0..<topCount {
+            let item = disabledItem("—")
+            cpuRows.append(item)
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+
+        menu.addItem(sectionHeader("Top by Memory"))
+        for _ in 0..<topCount {
+            let item = disabledItem("—")
+            memRows.append(item)
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+
+        let activityItem = NSMenuItem(title: "Open Activity Monitor",
+                                      action: #selector(openActivityMonitor),
+                                      keyEquivalent: "")
+        activityItem.target = self
+        menu.addItem(activityItem)
 
         launchItem = NSMenuItem(title: "Launch at Login",
                                 action: #selector(toggleLaunchAtLogin),
@@ -120,6 +194,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 action: #selector(NSApplication.terminate(_:)),
                                 keyEquivalent: "q"))
         statusItem.menu = menu
+    }
+
+    private func disabledItem(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
+    private func sectionHeader(_ title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                         .foregroundColor: NSColor.secondaryLabelColor])
+        return item
+    }
+
+    // Refresh the process breakdown right before the menu is shown, so the `ps`
+    // call happens on demand rather than on the 2-second loop.
+    func menuWillOpen(_ menu: NSMenu) {
+        update() // freshen the CPU/RAM summary too
+        let procs = ProcessLister.snapshot()
+        let totalGB = Double(monitor.totalMemory) / 1_073_741_824
+
+        let byCPU = procs.sorted { $0.cpu > $1.cpu }.prefix(topCount)
+        fill(cpuRows, with: byCPU.map { ($0.name, String(format: "%.0f%%", $0.cpu)) })
+
+        let byMem = procs.sorted { $0.mem > $1.mem }.prefix(topCount)
+        fill(memRows, with: byMem.map {
+            ($0.name, String(format: "%.1f GB", $0.mem / 100 * totalGB))
+        })
+    }
+
+    private func fill(_ rows: [NSMenuItem], with values: [(String, String)]) {
+        for (index, item) in rows.enumerated() {
+            if index < values.count {
+                let (name, value) = values[index]
+                let shortName = name.count > 22 ? String(name.prefix(21)) + "…" : name
+                item.title = "\(shortName)  —  \(value)"
+                item.isHidden = false
+            } else {
+                item.isHidden = true
+            }
+        }
+    }
+
+    @objc private func openActivityMonitor() {
+        let url = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
+        NSWorkspace.shared.openApplication(at: url, configuration: .init())
     }
 
     @objc private func toggleLaunchAtLogin() {
