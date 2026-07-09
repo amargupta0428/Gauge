@@ -3,6 +3,29 @@ import ServiceManagement
 
 // MARK: - System metrics
 
+/// The kernel's own memory-pressure verdict — a truer "are we in trouble"
+/// signal than percent-used, since it reflects actual compression/swapping.
+enum MemoryPressure: Int {
+    case normal = 1, warning = 2, critical = 4
+
+    var label: String {
+        switch self {
+        case .normal:   return "Normal"
+        case .warning:  return "Elevated"
+        case .critical: return "Critical"
+        }
+    }
+
+    /// Menu-bar tint, or nil to keep the default adaptive color when all is well.
+    var tint: NSColor? {
+        switch self {
+        case .normal:   return nil
+        case .warning:  return .systemOrange
+        case .critical: return .systemRed
+        }
+    }
+}
+
 /// Reads live CPU and memory usage straight from the Mach kernel — no shelling
 /// out to `top`, no polling `ps`. Cheap enough to run every couple seconds.
 final class SystemMonitor {
@@ -61,6 +84,7 @@ final class SystemMonitor {
         let compressed: UInt64 // squeezed pages
         let cached: UInt64     // file-backed cache — reclaimable, ~available
         let swap: UInt64       // on-disk swap in use
+        let pressure: MemoryPressure
         var used: UInt64 { app + wired + compressed }
         var usedPercent: Double { total > 0 ? Double(used) / Double(total) * 100 : 0 }
     }
@@ -76,15 +100,16 @@ final class SystemMonitor {
             }
         }
         guard result == KERN_SUCCESS else {
-            return MemoryStats(total: totalMemory, app: 0, wired: 0, compressed: 0, cached: 0, swap: 0)
+            return MemoryStats(total: totalMemory, app: 0, wired: 0, compressed: 0,
+                               cached: 0, swap: 0, pressure: .normal)
         }
 
         let app        = UInt64(stats.active_count) * pageSize
         let wired      = UInt64(stats.wire_count) * pageSize
         let compressed = UInt64(stats.compressor_page_count) * pageSize
         let cached     = UInt64(stats.external_page_count) * pageSize
-        return MemoryStats(total: totalMemory, app: app, wired: wired,
-                           compressed: compressed, cached: cached, swap: swapUsed())
+        return MemoryStats(total: totalMemory, app: app, wired: wired, compressed: compressed,
+                           cached: cached, swap: swapUsed(), pressure: memoryPressure())
     }
 
     /// Bytes of swap currently in use, via the `vm.swapusage` sysctl.
@@ -92,6 +117,24 @@ final class SystemMonitor {
         var usage = xsw_usage()
         var size = MemoryLayout<xsw_usage>.stride
         return sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 ? usage.xsu_used : 0
+    }
+
+    /// The kernel's current memory-pressure level.
+    private func memoryPressure() -> MemoryPressure {
+        var level: Int32 = 1
+        var size = MemoryLayout<Int32>.stride
+        sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+        return MemoryPressure(rawValue: Int(level)) ?? .normal
+    }
+
+    /// Number of logical CPU cores.
+    var coreCount: Int { ProcessInfo.processInfo.processorCount }
+
+    /// The classic 1 / 5 / 15-minute load averages (runnable threads).
+    func loadAverage() -> (Double, Double, Double) {
+        var loads = [Double](repeating: 0, count: 3)
+        getloadavg(&loads, 3)
+        return (loads[0], loads[1], loads[2])
     }
 }
 
@@ -186,8 +229,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: Timer?
 
     private var cpuMenuItem: NSMenuItem!
+    private var cpuDetailItem: NSMenuItem!
     private var ramMenuItem: NSMenuItem!
     private var ramBreakdownItem: NSMenuItem!
+    private var pressureItem: NSMenuItem!
     private var launchItem: NSMenuItem!
     private var cpuRows: [NSMenuItem] = []
     private var memRows: [NSMenuItem] = []
@@ -211,12 +256,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
 
         cpuMenuItem = disabledItem("CPU: …")
+        cpuDetailItem = disabledItem("")
         ramMenuItem = disabledItem("RAM: …")
         ramBreakdownItem = disabledItem("")
-        ramBreakdownItem.attributedTitle = secondaryText("")
+        pressureItem = disabledItem("")
         menu.addItem(cpuMenuItem)
+        menu.addItem(cpuDetailItem)
         menu.addItem(ramMenuItem)
         menu.addItem(ramBreakdownItem)
+        menu.addItem(pressureItem)
         menu.addItem(.separator())
 
         menu.addItem(sectionHeader("Top by CPU"))
@@ -329,24 +377,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func update() {
         let cpu = monitor.cpuUsage()
         let mem = monitor.memoryUsage()
+        let load = monitor.loadAverage()
 
-        statusItem.button?.attributedTitle = makeTitle(cpu: cpu, memPercent: mem.usedPercent)
-        statusItem.button?.toolTip = String(format: "CPU %.0f%%  ·  RAM %.0f%%", cpu, mem.usedPercent)
+        statusItem.button?.attributedTitle = makeTitle(cpu: cpu, memPercent: mem.usedPercent,
+                                                       ramTint: mem.pressure.tint)
+        statusItem.button?.toolTip = String(format: "CPU %.0f%%  ·  RAM %.0f%%  ·  Pressure: %@",
+                                            cpu, mem.usedPercent, mem.pressure.label)
 
         func gb(_ bytes: UInt64) -> Double { Double(bytes) / 1_073_741_824 }
         cpuMenuItem.title = String(format: "CPU: %.0f%%", cpu)
+        cpuDetailItem.attributedTitle = secondaryText(String(
+            format: "%d cores · load %.2f · %.2f · %.2f", monitor.coreCount, load.0, load.1, load.2))
         ramMenuItem.title = String(format: "RAM: %.1f / %.0f GB  (%.0f%%)",
                                    gb(mem.used), gb(mem.total), mem.usedPercent)
         ramBreakdownItem.attributedTitle = secondaryText(String(
             format: "App %.1f · Wired %.1f · Compressed %.1f GB   ·   Cached %.1f · Swap %.1f GB",
             gb(mem.app), gb(mem.wired), gb(mem.compressed), gb(mem.cached), gb(mem.swap)))
+        pressureItem.attributedTitle = NSAttributedString(
+            string: "Memory pressure: \(mem.pressure.label)",
+            attributes: [.font: NSFont.systemFont(ofSize: 11),
+                         .foregroundColor: mem.pressure.tint ?? NSColor.secondaryLabelColor])
     }
 
     /// Builds a compact "⚙ 12%  ▤ 61%" style title using SF Symbols, falling
     /// back to plain letters if the symbols aren't available.
-    private func makeTitle(cpu: Double, memPercent: Double) -> NSAttributedString {
+    private func makeTitle(cpu: Double, memPercent: Double, ramTint: NSColor?) -> NSAttributedString {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        var ramAttrs = attrs
+        if let ramTint { ramAttrs[.foregroundColor] = ramTint }
         let out = NSMutableAttributedString()
 
         func appendSymbol(_ name: String, fallback: String) {
@@ -368,7 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appendSymbol("cpu", fallback: "C ")
         out.append(NSAttributedString(string: String(format: "%.0f%%   ", cpu), attributes: attrs))
         appendSymbol("memorychip", fallback: "M ")
-        out.append(NSAttributedString(string: String(format: "%.0f%%", memPercent), attributes: attrs))
+        out.append(NSAttributedString(string: String(format: "%.0f%%", memPercent), attributes: ramAttrs))
         return out
     }
 }
