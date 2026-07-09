@@ -378,32 +378,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let cpu = monitor.cpuUsage()
         let mem = monitor.memoryUsage()
         let load = monitor.loadAverage()
+        let thermal = thermalInfo()
 
         statusItem.button?.attributedTitle = makeTitle(cpu: cpu, memPercent: mem.usedPercent,
+                                                       cpuTint: thermal.tint,
                                                        ramTint: mem.pressure.tint)
-        statusItem.button?.toolTip = String(format: "CPU %.0f%%  ·  RAM %.0f%%  ·  Pressure: %@",
-                                            cpu, mem.usedPercent, mem.pressure.label)
+        statusItem.button?.toolTip = String(format: "CPU %.0f%% (thermal %@)  ·  RAM %.0f%% (pressure %@)",
+                                            cpu, thermal.label, mem.usedPercent, mem.pressure.label)
 
         func gb(_ bytes: UInt64) -> Double { Double(bytes) / 1_073_741_824 }
+
         cpuMenuItem.title = String(format: "CPU: %.0f%%", cpu)
         cpuDetailItem.attributedTitle = secondaryText(String(
-            format: "%d cores · load %.2f · %.2f · %.2f", monitor.coreCount, load.0, load.1, load.2))
+            format: "%d cores · load %.2f · %.2f · %.2f · thermal %@",
+            monitor.coreCount, load.0, load.1, load.2, thermal.label))
         ramMenuItem.title = String(format: "RAM: %.1f / %.0f GB  (%.0f%%)",
                                    gb(mem.used), gb(mem.total), mem.usedPercent)
         ramBreakdownItem.attributedTitle = secondaryText(String(
-            format: "App %.1f · Wired %.1f · Compressed %.1f GB   ·   Cached %.1f · Swap %.1f GB",
-            gb(mem.app), gb(mem.wired), gb(mem.compressed), gb(mem.cached), gb(mem.swap)))
+            format: "App %.1f GB · Wired %.1f GB · Compressed %.1f GB",
+            gb(mem.app), gb(mem.wired), gb(mem.compressed)))
         pressureItem.attributedTitle = NSAttributedString(
-            string: "Memory pressure: \(mem.pressure.label)",
+            string: String(format: "Memory pressure: %@ · Cached %.1f GB free · Swap %.1f GB",
+                           mem.pressure.label, gb(mem.cached), gb(mem.swap)),
             attributes: [.font: NSFont.systemFont(ofSize: 11),
                          .foregroundColor: mem.pressure.tint ?? NSColor.secondaryLabelColor])
     }
 
+    /// CPU's closest analog to memory pressure: the thermal state, which is what
+    /// actually throttles the cores when the Mac gets hot.
+    private func thermalInfo() -> (label: String, tint: NSColor?) {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal:    return ("Nominal", nil)
+        case .fair:       return ("Fair", nil)
+        case .serious:    return ("Serious", .systemOrange)
+        case .critical:   return ("Critical", .systemRed)
+        @unknown default: return ("Nominal", nil)
+        }
+    }
+
     /// Builds a compact "⚙ 12%  ▤ 61%" style title using SF Symbols, falling
     /// back to plain letters if the symbols aren't available.
-    private func makeTitle(cpu: Double, memPercent: Double, ramTint: NSColor?) -> NSAttributedString {
+    private func makeTitle(cpu: Double, memPercent: Double,
+                           cpuTint: NSColor?, ramTint: NSColor?) -> NSAttributedString {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        var cpuAttrs = attrs
+        if let cpuTint { cpuAttrs[.foregroundColor] = cpuTint }
         var ramAttrs = attrs
         if let ramTint { ramAttrs[.foregroundColor] = ramTint }
         let out = NSMutableAttributedString()
@@ -425,7 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         appendSymbol("cpu", fallback: "C ")
-        out.append(NSAttributedString(string: String(format: "%.0f%%   ", cpu), attributes: attrs))
+        out.append(NSAttributedString(string: String(format: "%.0f%%   ", cpu), attributes: cpuAttrs))
         appendSymbol("memorychip", fallback: "M ")
         out.append(NSAttributedString(string: String(format: "%.0f%%", memPercent), attributes: ramAttrs))
         return out
