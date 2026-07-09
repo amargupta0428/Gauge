@@ -51,9 +51,21 @@ final class SystemMonitor {
         return min(100, max(0, deltaUsed / deltaTotal * 100))
     }
 
-    /// Returns (usedBytes, totalBytes). "Used" mirrors Activity Monitor's
-    /// "Memory Used" figure: active + wired + compressed pages.
-    func memoryUsage() -> (used: UInt64, total: UInt64) {
+    /// Full memory picture. `used` mirrors Activity Monitor's "Memory Used"
+    /// (app + wired + compressed), and those three sum back to it exactly so the
+    /// breakdown genuinely accounts for every byte — unlike a per-process list.
+    struct MemoryStats {
+        let total: UInt64
+        let app: UInt64        // active pages (Activity Monitor "App Memory")
+        let wired: UInt64      // kernel / drivers, non-pageable
+        let compressed: UInt64 // squeezed pages
+        let cached: UInt64     // file-backed cache — reclaimable, ~available
+        let swap: UInt64       // on-disk swap in use
+        var used: UInt64 { app + wired + compressed }
+        var usedPercent: Double { total > 0 ? Double(used) / Double(total) * 100 : 0 }
+    }
+
+    func memoryUsage() -> MemoryStats {
         var stats = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
@@ -63,13 +75,23 @@ final class SystemMonitor {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return (0, totalMemory) }
+        guard result == KERN_SUCCESS else {
+            return MemoryStats(total: totalMemory, app: 0, wired: 0, compressed: 0, cached: 0, swap: 0)
+        }
 
-        let active     = UInt64(stats.active_count)
-        let wired      = UInt64(stats.wire_count)
-        let compressed = UInt64(stats.compressor_page_count)
-        let used = (active + wired + compressed) * pageSize
-        return (min(used, totalMemory), totalMemory)
+        let app        = UInt64(stats.active_count) * pageSize
+        let wired      = UInt64(stats.wire_count) * pageSize
+        let compressed = UInt64(stats.compressor_page_count) * pageSize
+        let cached     = UInt64(stats.external_page_count) * pageSize
+        return MemoryStats(total: totalMemory, app: app, wired: wired,
+                           compressed: compressed, cached: cached, swap: swapUsed())
+    }
+
+    /// Bytes of swap currently in use, via the `vm.swapusage` sysctl.
+    private func swapUsed() -> UInt64 {
+        var usage = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.stride
+        return sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 ? usage.xsu_used : 0
     }
 }
 
@@ -81,13 +103,13 @@ struct ProcessInfoRow {
     let mem: Double   // percent of physical RAM
 }
 
-/// Fetches the running process list via `ps`. Called only when the menu opens,
-/// so it never runs on the 2-second refresh loop.
+/// Fetches the running process list via `ps` and aggregates it by app. Called
+/// only when the menu opens, so it never runs on the 2-second refresh loop.
 enum ProcessLister {
     static func snapshot() -> [ProcessInfoRow] {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/ps")
-        // pid, %cpu, %mem, command — no headers.
+        // %cpu, %mem, command — no headers.
         task.arguments = ["-axo", "%cpu=,%mem=,comm="]
         let pipe = Pipe()
         task.standardOutput = pipe
@@ -98,7 +120,7 @@ enum ProcessLister {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             task.waitUntilExit()
             guard let text = String(data: data, encoding: .utf8) else { return [] }
-            return parse(text)
+            return aggregate(parse(text))
         } catch {
             return []
         }
@@ -116,9 +138,42 @@ enum ProcessLister {
                   let cpu = Double(parts[0]),
                   let mem = Double(parts[1]) else { continue }
             let name = URL(fileURLWithPath: String(parts[2])).lastPathComponent
-            rows.append(ProcessInfoRow(name: name, cpu: cpu, mem: mem))
+            // `ps` reports %cpu per-core (100% = one full core). Normalize by the
+            // core count so the list matches the menu bar's whole-machine scale.
+            let cpuOfMachine = cpu / Double(max(1, ProcessInfo.processInfo.processorCount))
+            rows.append(ProcessInfoRow(name: appName(for: name), cpu: cpuOfMachine, mem: mem))
         }
         return rows
+    }
+
+    /// Collapses helper/renderer processes and repeated instances under one app
+    /// name, so a multi-process app (Chrome, the Claude desktop app, several
+    /// `claude` CLI sessions) shows as a single combined row.
+    private static func aggregate(_ rows: [ProcessInfoRow]) -> [ProcessInfoRow] {
+        var totals: [String: (cpu: Double, mem: Double)] = [:]
+        for row in rows {
+            var t = totals[row.name] ?? (0, 0)
+            t.cpu += row.cpu
+            t.mem += row.mem
+            totals[row.name] = t
+        }
+        return totals.map { ProcessInfoRow(name: $0.key, cpu: $0.value.cpu, mem: $0.value.mem) }
+    }
+
+    /// Normalizes a process name to its owning app by trimming the Electron/
+    /// Chromium helper suffixes, e.g. "Claude Helper (Renderer)" -> "Claude".
+    private static func appName(for raw: String) -> String {
+        // Distinguish the Claude Code CLI (lowercase `claude`, run in a terminal)
+        // from the Claude desktop app (`Claude`).
+        if raw == "claude" { return "Claude Code" }
+        var name = raw
+        for suffix in [" (Renderer)", " (GPU)", " (Plugin)", " (Cache)"] where name.hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count))
+        }
+        if name.hasSuffix(" Helper") {
+            name = String(name.dropLast(" Helper".count))
+        }
+        return name
     }
 }
 
@@ -132,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var cpuMenuItem: NSMenuItem!
     private var ramMenuItem: NSMenuItem!
+    private var ramBreakdownItem: NSMenuItem!
     private var launchItem: NSMenuItem!
     private var cpuRows: [NSMenuItem] = []
     private var memRows: [NSMenuItem] = []
@@ -156,8 +212,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         cpuMenuItem = disabledItem("CPU: …")
         ramMenuItem = disabledItem("RAM: …")
+        ramBreakdownItem = disabledItem("")
+        ramBreakdownItem.attributedTitle = secondaryText("")
         menu.addItem(cpuMenuItem)
         menu.addItem(ramMenuItem)
+        menu.addItem(ramBreakdownItem)
         menu.addItem(.separator())
 
         menu.addItem(sectionHeader("Top by CPU"))
@@ -200,6 +259,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
         return item
+    }
+
+    private func secondaryText(_ title: String) -> NSAttributedString {
+        NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 11),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
     }
 
     private func sectionHeader(_ title: String) -> NSMenuItem {
@@ -263,15 +329,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func update() {
         let cpu = monitor.cpuUsage()
         let mem = monitor.memoryUsage()
-        let memPercent = mem.total > 0 ? Double(mem.used) / Double(mem.total) * 100 : 0
 
-        statusItem.button?.attributedTitle = makeTitle(cpu: cpu, memPercent: memPercent)
-        statusItem.button?.toolTip = String(format: "CPU %.0f%%  ·  RAM %.0f%%", cpu, memPercent)
+        statusItem.button?.attributedTitle = makeTitle(cpu: cpu, memPercent: mem.usedPercent)
+        statusItem.button?.toolTip = String(format: "CPU %.0f%%  ·  RAM %.0f%%", cpu, mem.usedPercent)
 
-        let usedGB  = Double(mem.used)  / 1_073_741_824
-        let totalGB = Double(mem.total) / 1_073_741_824
+        func gb(_ bytes: UInt64) -> Double { Double(bytes) / 1_073_741_824 }
         cpuMenuItem.title = String(format: "CPU: %.0f%%", cpu)
-        ramMenuItem.title = String(format: "RAM: %.1f / %.0f GB  (%.0f%%)", usedGB, totalGB, memPercent)
+        ramMenuItem.title = String(format: "RAM: %.1f / %.0f GB  (%.0f%%)",
+                                   gb(mem.used), gb(mem.total), mem.usedPercent)
+        ramBreakdownItem.attributedTitle = secondaryText(String(
+            format: "App %.1f · Wired %.1f · Compressed %.1f GB   ·   Cached %.1f · Swap %.1f GB",
+            gb(mem.app), gb(mem.wired), gb(mem.compressed), gb(mem.cached), gb(mem.swap)))
     }
 
     /// Builds a compact "⚙ 12%  ▤ 61%" style title using SF Symbols, falling
