@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Builds PulseBar.app from source. Requires the Swift toolchain that ships with
+# Builds Gauge.app from source. Requires the Swift toolchain that ships with
 # Xcode or the Xcode Command Line Tools (`xcode-select --install`).
 #
 set -euo pipefail

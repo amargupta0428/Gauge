@@ -1,6 +1,6 @@
 # Gauge
 
-A small native macOS menu bar monitor for CPU and RAM. It's about 200 lines of
+A small native macOS menu bar monitor for CPU and RAM. It's around 450 lines of
 Swift/AppKit that read straight from the Mach kernel, with no dependencies and
 no Electron.
 
