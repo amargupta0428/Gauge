@@ -375,7 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 launchItem.state = .on
             }
         } catch {
-            NSLog("PulseBar: launch-at-login toggle failed: \(error)")
+            NSLog("Gauge: launch-at-login toggle failed: \(error)")
         }
     }
 
