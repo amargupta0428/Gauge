@@ -1,5 +1,7 @@
 # Gauge
 
+[![build](https://github.com/amargupta0428/Gauge/actions/workflows/build.yml/badge.svg)](https://github.com/amargupta0428/Gauge/actions/workflows/build.yml)
+
 A small native macOS menu bar monitor for CPU and RAM. It's around 450 lines of
 Swift/AppKit that read straight from the Mach kernel, with no dependencies and
 no Electron.
